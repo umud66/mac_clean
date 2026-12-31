@@ -21,6 +21,7 @@ enum AppSection: String, CaseIterable, Identifiable {
 struct MacCleanApp: App {
     @StateObject private var spaceLensVM = SpaceLensViewModel()
     @StateObject private var smartCleanupVM = SmartCleanupViewModel()
+    @StateObject private var snapshotVM = SnapshotViewModel()
     @StateObject private var fanControlVM = FanControlViewModel()
 
     init() {
@@ -32,6 +33,7 @@ struct MacCleanApp: App {
             ContentView(
                 viewModel: spaceLensVM,
                 cleanupViewModel: smartCleanupVM,
+                snapshotViewModel: snapshotVM,
                 fanViewModel: fanControlVM
             )
                 .frame(minWidth: 1080, minHeight: 680)

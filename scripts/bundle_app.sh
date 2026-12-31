@@ -56,7 +56,8 @@ swiftc ${VFS_FLAGS[@]+"${VFS_FLAGS[@]}"} \
     Sources/MacCleanCore/Fan/FanCurveEvaluator.swift \
     Sources/MacCleanCore/Fan/FanControlHelper.swift \
     Sources/MacCleanCore/Cleanup/CleanupRule.swift \
-    Sources/MacCleanCore/Cleanup/CleanupScanner.swift
+    Sources/MacCleanCore/Cleanup/CleanupScanner.swift \
+    Sources/MacCleanCore/Cleanup/APFSSnapshotManager.swift
 
 echo "==> Compiling ${APP_NAME}..."
 CLANG_MODULE_CACHE_PATH="${BUILD_TMP}/clang" \
@@ -73,11 +74,13 @@ swiftc ${VFS_FLAGS[@]+"${VFS_FLAGS[@]}"} \
     Sources/MacClean/MacCleanApp.swift \
     Sources/MacClean/ViewModels/SpaceLensViewModel.swift \
     Sources/MacClean/ViewModels/SmartCleanupViewModel.swift \
+    Sources/MacClean/ViewModels/SnapshotViewModel.swift \
     Sources/MacClean/ViewModels/FanControlViewModel.swift \
     Sources/MacClean/Views/SidebarView.swift \
     Sources/MacClean/Views/FileListView.swift \
     Sources/MacClean/Views/BubbleCanvasView.swift \
     Sources/MacClean/Views/CleanupBarView.swift \
+    Sources/MacClean/Views/APFSSnapshotView.swift \
     Sources/MacClean/Views/SmartCleanupView.swift \
     Sources/MacClean/Views/FanControlView.swift \
     Sources/MacClean/Views/ContentView.swift

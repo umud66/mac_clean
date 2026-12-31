@@ -44,7 +44,8 @@ swiftc ${VFS_FLAGS[@]+"${VFS_FLAGS[@]}"} \
     Sources/MacCleanCore/Fan/FanCurveEvaluator.swift \
     Sources/MacCleanCore/Fan/FanControlHelper.swift \
     Sources/MacCleanCore/Cleanup/CleanupRule.swift \
-    Sources/MacCleanCore/Cleanup/CleanupScanner.swift
+    Sources/MacCleanCore/Cleanup/CleanupScanner.swift \
+    Sources/MacCleanCore/Cleanup/APFSSnapshotManager.swift
 
 cat > "${BUILD_TMP}/test_main.swift" <<'SWIFT'
 import CoreGraphics
@@ -222,7 +223,28 @@ runTest("Built-in cleanup rules scan & glob matching") {
     assert(CleanupRule.builtInRules.count >= 20, "Expected at least 20 built-in rules")
 }
 
-print("All 8 test suites passed!")
+runTest("APFS snapshot parsing & sealed system snapshot protection") {
+    let sample = """
+    Snapshots for disk3s5 (2 found)
+    |
+    +-- 11111111-2222-3333-4444-555555555555
+    |   Name:        com.apple.TimeMachine.2026-12-30-120530.local
+    |   XID:         98765
+    |   Purgeable:   Yes
+    |
+    +-- AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE
+        Name:        com.apple.os.update-ABCDEF123456
+        XID:         98000
+        Purgeable:   No
+    """
+    let parsed = APFSSnapshotManager.parseDiskutilOutput(sample)
+    assert(parsed.count == 2, "Expected 2 snapshots, got \(parsed.count)")
+    assert(parsed[0].isTimeMachine && parsed[0].canDelete && parsed[0].timeMachineDateToken == "2026-12-30-120530", "TM snapshot parse mismatch")
+    assert(parsed[0].createdDateString == "2026-12-30 12:05:30", "TM date format mismatch: \(parsed[0].createdDateString)")
+    assert(parsed[1].isSystemSealed && !parsed[1].canDelete, "Sealed OS snapshot must be protected")
+}
+
+print("All 9 test suites passed!")
 SWIFT
 
 echo "==> Compiling and running test runner..."

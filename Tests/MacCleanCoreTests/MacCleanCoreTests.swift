@@ -195,4 +195,28 @@ final class MacCleanCoreTests: XCTestCase {
         XCTAssertEqual(matches[0].totalBytes, 8192)
         XCTAssertGreaterThanOrEqual(CleanupRule.builtInRules.count, 20)
     }
+
+    func testAPFSSnapshotParsingAndProtection() {
+        let sample = """
+        Snapshots for disk3s5 (2 found)
+        |
+        +-- 11111111-2222-3333-4444-555555555555
+        |   Name:        com.apple.TimeMachine.2026-12-30-120530.local
+        |   XID:         98765
+        |   Purgeable:   Yes
+        |
+        +-- AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE
+            Name:        com.apple.os.update-ABCDEF123456
+            XID:         98000
+            Purgeable:   No
+        """
+        let parsed = APFSSnapshotManager.parseDiskutilOutput(sample)
+        XCTAssertEqual(parsed.count, 2)
+        XCTAssertTrue(parsed[0].isTimeMachine)
+        XCTAssertTrue(parsed[0].canDelete)
+        XCTAssertEqual(parsed[0].timeMachineDateToken, "2026-12-30-120530")
+        XCTAssertEqual(parsed[0].createdDateString, "2026-12-30 12:05:30")
+        XCTAssertTrue(parsed[1].isSystemSealed)
+        XCTAssertFalse(parsed[1].canDelete)
+    }
 }

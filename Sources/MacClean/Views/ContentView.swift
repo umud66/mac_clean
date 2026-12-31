@@ -4,6 +4,7 @@ import SwiftUI
 struct ContentView: View {
     @ObservedObject var viewModel: SpaceLensViewModel
     @ObservedObject var cleanupViewModel: SmartCleanupViewModel
+    @ObservedObject var snapshotViewModel: SnapshotViewModel
     @ObservedObject var fanViewModel: FanControlViewModel
     @State private var selectedSection: AppSection = .spaceLens
 
@@ -21,7 +22,10 @@ struct ContentView: View {
                 FanControlView(viewModel: fanViewModel)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if selectedSection == .smartCleanup {
-                SmartCleanupView(viewModel: cleanupViewModel) { path in
+                SmartCleanupView(
+                    viewModel: cleanupViewModel,
+                    snapshotViewModel: snapshotViewModel
+                ) { path in
                     selectedSection = .spaceLens
                     viewModel.startScan(path: path)
                 }

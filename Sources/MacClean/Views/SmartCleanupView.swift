@@ -1,8 +1,16 @@
 import MacCleanCore
 import SwiftUI
 
+enum CleanupSubTab: String, CaseIterable, Identifiable {
+    case rules = "内置规则清理"
+    case snapshots = "APFS 快照与可清除空间"
+    var id: String { rawValue }
+}
+
 struct SmartCleanupView: View {
     @ObservedObject var viewModel: SmartCleanupViewModel
+    @ObservedObject var snapshotViewModel: SnapshotViewModel
+    @State private var selectedTab: CleanupSubTab = .rules
     let onInspectInSpaceLens: (String) -> Void
 
     var body: some View {
@@ -10,40 +18,44 @@ struct SmartCleanupView: View {
             headerBar
             Divider()
 
-            ZStack {
-                if !viewModel.hasScanned && !viewModel.isScanning {
-                    readyView
-                } else if viewModel.isScanning {
-                    scanningView
-                } else if viewModel.matches.isEmpty {
-                    emptyResultView
-                } else {
-                    resultsListView
-                }
-
-                if viewModel.isDeleting {
-                    deletingOverlay
-                }
-
-                if let toast = viewModel.toastMessage {
-                    VStack {
-                        Spacer()
-                        Text(toast)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(.black.opacity(0.78), in: Capsule())
-                            .shadow(radius: 8)
-                            .padding(.bottom, viewModel.selectedRuleIDs.isEmpty ? 18 : 66)
+            if selectedTab == .snapshots {
+                APFSSnapshotView(viewModel: snapshotViewModel)
+            } else {
+                ZStack {
+                    if !viewModel.hasScanned && !viewModel.isScanning {
+                        readyView
+                    } else if viewModel.isScanning {
+                        scanningView
+                    } else if viewModel.matches.isEmpty {
+                        emptyResultView
+                    } else {
+                        resultsListView
                     }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .animation(.easeInOut(duration: 0.2), value: viewModel.toastMessage)
-                }
-            }
 
-            if !viewModel.selectedRuleIDs.isEmpty {
-                cleanupActionBar
+                    if viewModel.isDeleting {
+                        deletingOverlay
+                    }
+
+                    if let toast = viewModel.toastMessage {
+                        VStack {
+                            Spacer()
+                            Text(toast)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(.black.opacity(0.78), in: Capsule())
+                                .shadow(radius: 8)
+                                .padding(.bottom, viewModel.selectedRuleIDs.isEmpty ? 18 : 66)
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .animation(.easeInOut(duration: 0.2), value: viewModel.toastMessage)
+                    }
+                }
+
+                if !viewModel.selectedRuleIDs.isEmpty {
+                    cleanupActionBar
+                }
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
@@ -78,31 +90,34 @@ struct SmartCleanupView: View {
 
     private var headerBar: some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("智能清理（内置 \(CleanupRule.builtInRules.count) 条精选规则）")
-                    .font(.system(size: 16, weight: .bold))
-                Text("先扫描展示各分类占用，全部默认不勾选，由你自由勾选后再移至废纸篓或永久删除。")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+            Picker("", selection: $selectedTab) {
+                ForEach(CleanupSubTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
             }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(width: 320)
 
             Spacer()
 
-            if viewModel.hasScanned && !viewModel.matches.isEmpty {
-                Button("勾选全部安全项") {
-                    viewModel.selectAllSafe()
+            if selectedTab == .rules {
+                if viewModel.hasScanned && !viewModel.matches.isEmpty {
+                    Button("勾选全部安全项") {
+                        viewModel.selectAllSafe()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
 
-            Button {
-                viewModel.startScan()
-            } label: {
-                Label(viewModel.hasScanned ? "重新扫描" : "开始智能扫描", systemImage: "magnifyingglass")
+                Button {
+                    viewModel.startScan()
+                } label: {
+                    Label(viewModel.hasScanned ? "重新扫描" : "开始智能扫描", systemImage: "magnifyingglass")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.isScanning || viewModel.isDeleting)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(viewModel.isScanning)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
