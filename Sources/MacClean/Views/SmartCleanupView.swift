@@ -21,6 +21,10 @@ struct SmartCleanupView: View {
                     resultsListView
                 }
 
+                if viewModel.isDeleting {
+                    deletingOverlay
+                }
+
                 if let toast = viewModel.toastMessage {
                     VStack {
                         Spacer()
@@ -103,6 +107,40 @@ struct SmartCleanupView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .background(.bar)
+    }
+
+    private var deletingOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.35)
+                .ignoresSafeArea()
+
+            VStack(spacing: 12) {
+                if viewModel.isElevating {
+                    ProgressView()
+                        .scaleEffect(1.15)
+                } else {
+                    ProgressView(value: viewModel.deleteProgressFraction)
+                        .frame(width: 300)
+                }
+
+                Text(viewModel.isElevating ? "正在以 Root 权限清理..." : "正在后台异步清理...")
+                    .font(.system(size: 15, weight: .semibold))
+
+                Text(viewModel.deleteProgressText)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 380)
+            }
+            .padding(24)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(.white.opacity(0.16), lineWidth: 1)
+            )
+            .shadow(radius: 20)
+        }
     }
 
     private var readyView: some View {
@@ -339,7 +377,7 @@ struct SmartCleanupView: View {
                 Label("移至废纸篓", systemImage: "trash")
             }
             .buttonStyle(.borderedProminent)
-            .disabled(viewModel.isElevating)
+            .disabled(viewModel.isElevating || viewModel.isDeleting)
 
             Button(role: .destructive) {
                 viewModel.requestCleanup(mode: .permanentDelete)
@@ -348,7 +386,7 @@ struct SmartCleanupView: View {
             }
             .buttonStyle(.bordered)
             .tint(.red)
-            .disabled(viewModel.isElevating)
+            .disabled(viewModel.isElevating || viewModel.isDeleting)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)

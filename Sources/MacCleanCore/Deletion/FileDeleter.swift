@@ -61,7 +61,11 @@ public enum FileDeleter {
         return protectedSystemPaths.contains(path) || path == homeDirectoryNormalized
     }
 
-    public static func delete(paths: [String], mode: DeletionMode) throws -> DeletionOutcome {
+    public static func delete(
+        paths: [String],
+        mode: DeletionMode,
+        onProgress: (@Sendable (Int, Int, String) -> Void)? = nil
+    ) throws -> DeletionOutcome {
         let normalizedPaths = paths.map { DiskScanner.normalizePath($0) }
         for path in normalizedPaths {
             if isProtectedPath(path) {
@@ -69,10 +73,20 @@ public enum FileDeleter {
             }
         }
 
+        let total = normalizedPaths.count
         var deleted: [String] = []
         var restricted: [String] = []
+        var lastEmit = CFAbsoluteTimeGetCurrent()
 
-        for path in normalizedPaths {
+        for (index, path) in normalizedPaths.enumerated() {
+            if let onProgress {
+                let now = CFAbsoluteTimeGetCurrent()
+                if index == 0 || index == total - 1 || now - lastEmit >= 0.08 {
+                    lastEmit = now
+                    onProgress(index + 1, total, (path as NSString).lastPathComponent)
+                }
+            }
+
             var st = stat()
             guard lstat(path, &st) == 0 else {
                 // Already gone

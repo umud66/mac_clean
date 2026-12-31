@@ -25,6 +25,7 @@ struct CleanupBarView: View {
                 viewModel.clearSelection()
             }
             .buttonStyle(.bordered)
+            .disabled(viewModel.isDeleting)
 
             Button {
                 viewModel.requestDelete(paths: Array(viewModel.selectedPaths), mode: .moveToTrash)
@@ -32,6 +33,7 @@ struct CleanupBarView: View {
                 Label("移至废纸篓", systemImage: "trash")
             }
             .buttonStyle(.borderedProminent)
+            .disabled(viewModel.isDeleting)
 
             Button(role: .destructive) {
                 viewModel.requestDelete(paths: Array(viewModel.selectedPaths), mode: .permanentDelete)
@@ -40,6 +42,7 @@ struct CleanupBarView: View {
             }
             .buttonStyle(.bordered)
             .tint(.red)
+            .disabled(viewModel.isDeleting)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)

@@ -37,6 +37,9 @@ final class SpaceLensViewModel: ObservableObject {
     }
     @Published var scanStats: ScanStats?
     @Published var isScanning: Bool = false
+    @Published var isDeleting: Bool = false
+    @Published var deleteProgressFraction: Double = 0
+    @Published var deleteProgressText: String = ""
     @Published var isElevating: Bool = false
     @Published var scanProgress: ScanProgress?
     @Published var scanOptions: ScanOptions = ScanOptions() {
@@ -348,20 +351,44 @@ final class SpaceLensViewModel: ObservableObject {
     }
 
     private func performDelete(paths: [String], mode: DeletionMode) {
+        guard !isDeleting else { return }
         let sizeMap = collectSizeMap(for: paths)
-        do {
-            let outcome = try FileDeleter.delete(paths: paths, mode: mode)
-            switch outcome {
-            case .succeeded(let deleted):
-                applyDeletionToTree(deletedPaths: deleted, sizeMap: sizeMap, mode: mode)
-            case .needsElevation(let deleted, let restricted):
-                if !deleted.isEmpty {
-                    applyDeletionToTree(deletedPaths: deleted, sizeMap: sizeMap, mode: mode)
-                }
-                pendingRootDelete = PendingRootDelete(paths: restricted, mode: mode)
+        let actionLabel = mode == .moveToTrash ? "正在移至废纸篓" : "正在永久删除"
+        isDeleting = true
+        deleteProgressFraction = 0
+        deleteProgressText = "\(actionLabel) (0/\(paths.count))..."
+
+        let progressHandler: @Sendable (Int, Int, String) -> Void = { [weak self] done, total, name in
+            Task { @MainActor in
+                guard let self else { return }
+                self.deleteProgressFraction = total > 0 ? Double(done) / Double(total) : 1.0
+                self.deleteProgressText = "\(actionLabel) (\(done)/\(total)) · \(name)"
             }
-        } catch {
-            errorMessage = error.localizedDescription
+        }
+
+        Task { [weak self] in
+            do {
+                let outcome = try await Task.detached(priority: .userInitiated) {
+                    try FileDeleter.delete(paths: paths, mode: mode, onProgress: progressHandler)
+                }.value
+
+                guard let self else { return }
+                switch outcome {
+                case .succeeded(let deleted):
+                    await self.applyDeletionToTreeAsync(deletedPaths: deleted, sizeMap: sizeMap, mode: mode)
+                case .needsElevation(let deleted, let restricted):
+                    if !deleted.isEmpty {
+                        await self.applyDeletionToTreeAsync(deletedPaths: deleted, sizeMap: sizeMap, mode: mode)
+                    }
+                    self.pendingRootDelete = PendingRootDelete(paths: restricted, mode: mode)
+                }
+                self.isDeleting = false
+                self.deleteProgressText = ""
+            } catch {
+                self?.isDeleting = false
+                self?.deleteProgressText = ""
+                self?.errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -370,24 +397,29 @@ final class SpaceLensViewModel: ObservableObject {
         pendingRootDelete = nil
         let sizeMap = collectSizeMap(for: pending.paths)
         isElevating = true
+        isDeleting = true
+        deleteProgressFraction = 0
+        deleteProgressText = "正在以 Root 权限清理 \(pending.paths.count) 个项目..."
 
-        Task.detached(priority: .userInitiated) { [weak self] in
-            guard let self else { return }
+        Task { [weak self] in
             do {
-                let deleted = try FileDeleter.deleteAsRoot(paths: pending.paths, mode: pending.mode)
-                await MainActor.run {
-                    self.isElevating = false
-                    self.applyDeletionToTree(deletedPaths: deleted, sizeMap: sizeMap, mode: pending.mode)
-                }
+                let deleted = try await Task.detached(priority: .userInitiated) {
+                    try FileDeleter.deleteAsRoot(paths: pending.paths, mode: pending.mode)
+                }.value
+                guard let self else { return }
+                self.isElevating = false
+                await self.applyDeletionToTreeAsync(deletedPaths: deleted, sizeMap: sizeMap, mode: pending.mode)
+                self.isDeleting = false
+                self.deleteProgressText = ""
             } catch PrivilegeError.userCancelled {
-                await MainActor.run {
-                    self.isElevating = false
-                }
+                self?.isElevating = false
+                self?.isDeleting = false
+                self?.deleteProgressText = ""
             } catch {
-                await MainActor.run {
-                    self.isElevating = false
-                    self.errorMessage = error.localizedDescription
-                }
+                self?.isElevating = false
+                self?.isDeleting = false
+                self?.deleteProgressText = ""
+                self?.errorMessage = error.localizedDescription
             }
         }
     }
@@ -403,13 +435,16 @@ final class SpaceLensViewModel: ObservableObject {
         return map
     }
 
-    private func applyDeletionToTree(deletedPaths: [String], sizeMap: [String: UInt64], mode: DeletionMode) {
+    private func applyDeletionToTreeAsync(deletedPaths: [String], sizeMap: [String: UInt64], mode: DeletionMode) async {
         let deletedSet = Set(deletedPaths)
-        if let root = rootNode {
-            rootNode = root.removing(paths: deletedSet)
-            if rootNode?.findNode(at: currentPath) == nil, let newRoot = rootNode {
-                currentPath = newRoot.path
-            }
+        let currentRoot = rootNode
+        let updatedRoot: FileNode? = await Task.detached(priority: .userInitiated) {
+            currentRoot?.removing(paths: deletedSet)
+        }.value
+
+        rootNode = updatedRoot
+        if rootNode?.findNode(at: currentPath) == nil, let newRoot = rootNode {
+            currentPath = newRoot.path
         }
         selectedPaths.subtract(deletedSet)
         diskInfo = DiskVolumeInfo.mainVolume()

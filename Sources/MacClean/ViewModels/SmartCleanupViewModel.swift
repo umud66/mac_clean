@@ -26,6 +26,9 @@ final class SmartCleanupViewModel: ObservableObject {
     @Published var matches: [CleanupRuleMatch] = []
     @Published var selectedRuleIDs: Set<String> = []
     @Published var isScanning: Bool = false
+    @Published var isDeleting: Bool = false
+    @Published var deleteProgressFraction: Double = 0
+    @Published var deleteProgressText: String = ""
     @Published var hasScanned: Bool = false
     @Published var scanProgressText: String = ""
     @Published var scanProgressFraction: Double = 0
@@ -151,25 +154,48 @@ final class SmartCleanupViewModel: ObservableObject {
     }
 
     private func performCleanup(ruleIDs: [String], mode: DeletionMode) {
+        guard !isDeleting else { return }
         let targetMatches = matches.filter { ruleIDs.contains($0.id) }
         let allPaths = targetMatches.flatMap(\.matchedPaths)
         guard !allPaths.isEmpty else { return }
 
         let bytesByRule = Dictionary(uniqueKeysWithValues: targetMatches.map { ($0.id, $0.totalBytes) })
+        let actionLabel = mode == .moveToTrash ? "正在移至废纸篓" : "正在永久删除"
+        isDeleting = true
+        deleteProgressFraction = 0
+        deleteProgressText = "\(actionLabel) (0/\(allPaths.count))..."
 
-        do {
-            let outcome = try FileDeleter.delete(paths: allPaths, mode: mode)
-            switch outcome {
-            case .succeeded(let deleted):
-                applyDeletedPaths(Set(deleted), bytesByRule: bytesByRule, mode: mode)
-            case .needsElevation(let deleted, let restricted):
-                if !deleted.isEmpty {
-                    applyDeletedPaths(Set(deleted), bytesByRule: bytesByRule, mode: mode)
-                }
-                pendingRootDelete = PendingRootDelete(paths: restricted, mode: mode)
+        let progressHandler: @Sendable (Int, Int, String) -> Void = { [weak self] done, total, name in
+            Task { @MainActor in
+                guard let self else { return }
+                self.deleteProgressFraction = total > 0 ? Double(done) / Double(total) : 1.0
+                self.deleteProgressText = "\(actionLabel) (\(done)/\(total)) · \(name)"
             }
-        } catch {
-            errorMessage = error.localizedDescription
+        }
+
+        Task { [weak self] in
+            do {
+                let outcome = try await Task.detached(priority: .userInitiated) {
+                    try FileDeleter.delete(paths: allPaths, mode: mode, onProgress: progressHandler)
+                }.value
+
+                guard let self else { return }
+                switch outcome {
+                case .succeeded(let deleted):
+                    self.applyDeletedPaths(Set(deleted), bytesByRule: bytesByRule, mode: mode)
+                case .needsElevation(let deleted, let restricted):
+                    if !deleted.isEmpty {
+                        self.applyDeletedPaths(Set(deleted), bytesByRule: bytesByRule, mode: mode)
+                    }
+                    self.pendingRootDelete = PendingRootDelete(paths: restricted, mode: mode)
+                }
+                self.isDeleting = false
+                self.deleteProgressText = ""
+            } catch {
+                self?.isDeleting = false
+                self?.deleteProgressText = ""
+                self?.errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -177,6 +203,9 @@ final class SmartCleanupViewModel: ObservableObject {
         guard let pending = pendingRootDelete else { return }
         pendingRootDelete = nil
         isElevating = true
+        isDeleting = true
+        deleteProgressFraction = 0
+        deleteProgressText = "正在以 Root 权限清理 \(pending.paths.count) 个受限项目..."
 
         Task { [weak self] in
             do {
@@ -185,11 +214,17 @@ final class SmartCleanupViewModel: ObservableObject {
                 }.value
                 guard let self else { return }
                 self.isElevating = false
+                self.isDeleting = false
+                self.deleteProgressText = ""
                 self.applyDeletedPaths(Set(deleted), bytesByRule: [:], mode: pending.mode)
             } catch PrivilegeError.userCancelled {
                 self?.isElevating = false
+                self?.isDeleting = false
+                self?.deleteProgressText = ""
             } catch {
                 self?.isElevating = false
+                self?.isDeleting = false
+                self?.deleteProgressText = ""
                 self?.errorMessage = error.localizedDescription
             }
         }

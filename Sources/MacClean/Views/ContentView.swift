@@ -43,6 +43,8 @@ struct ContentView: View {
 
                         if viewModel.isScanning {
                             scanningOverlay
+                        } else if viewModel.isDeleting {
+                            deletingOverlay
                         }
 
                         if let toast = viewModel.toastMessage {
@@ -235,6 +237,40 @@ struct ContentView: View {
         .padding(.vertical, 3)
         .background(color.opacity(0.14), in: Capsule())
         .foregroundStyle(color)
+    }
+
+    private var deletingOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.35)
+                .ignoresSafeArea()
+
+            VStack(spacing: 12) {
+                if viewModel.isElevating {
+                    ProgressView()
+                        .scaleEffect(1.15)
+                } else {
+                    ProgressView(value: viewModel.deleteProgressFraction)
+                        .frame(width: 300)
+                }
+
+                Text(viewModel.isElevating ? "正在以 Root 权限清理..." : "正在后台异步清理...")
+                    .font(.system(size: 15, weight: .semibold))
+
+                Text(viewModel.deleteProgressText)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 380)
+            }
+            .padding(24)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(.white.opacity(0.16), lineWidth: 1)
+            )
+            .shadow(radius: 20)
+        }
     }
 
     private var scanningOverlay: some View {
