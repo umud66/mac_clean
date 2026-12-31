@@ -49,16 +49,16 @@ public enum FileDeleter {
         "/dev"
     ]
 
+    private static let homeDirectoryNormalized: String = DiskScanner.normalizePath(
+        FileManager.default.homeDirectoryForCurrentUser.path
+    )
+
     public static func isProtectedPath(_ rawPath: String) -> Bool {
+        if protectedSystemPaths.contains(rawPath) || rawPath == homeDirectoryNormalized {
+            return true
+        }
         let path = DiskScanner.normalizePath(rawPath)
-        if protectedSystemPaths.contains(path) {
-            return true
-        }
-        let home = DiskScanner.normalizePath(FileManager.default.homeDirectoryForCurrentUser.path)
-        if path == home {
-            return true
-        }
-        return false
+        return protectedSystemPaths.contains(path) || path == homeDirectoryNormalized
     }
 
     public static func delete(paths: [String], mode: DeletionMode) throws -> DeletionOutcome {

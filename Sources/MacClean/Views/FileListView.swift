@@ -135,15 +135,7 @@ private struct FileRowView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            // Subtle proportional size fill bar
-            GeometryReader { geo in
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(barColor.opacity(isHovered ? 0.22 : 0.11))
-                    .frame(width: max(0, geo.size.width * sizeFraction))
-            }
-
-            HStack(spacing: 8) {
+        HStack(spacing: 8) {
                 // Selection checkbox (disabled for mount points or protected paths)
                 let canSelect = !node.isMountPoint && !FileDeleter.isProtectedPath(node.path)
                 Button(action: onToggleSelect) {
@@ -213,11 +205,15 @@ private struct FileRowView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
+        .background {
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isSelected ? Color.accentColor.opacity(0.14) : (isHovered ? Color.primary.opacity(0.05) : Color.clear))
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(barColor.opacity(isHovered ? 0.22 : 0.11))
+                    .scaleEffect(x: max(0.001, sizeFraction), y: 1.0, anchor: .leading)
+            }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.14) : (isHovered ? Color.primary.opacity(0.05) : Color.clear))
-        )
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(isHovered ? Color.accentColor.opacity(0.35) : Color.clear, lineWidth: 1)

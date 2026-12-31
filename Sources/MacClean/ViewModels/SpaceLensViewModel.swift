@@ -29,18 +29,41 @@ private final class ScanCancellationToken: @unchecked Sendable {
 
 @MainActor
 final class SpaceLensViewModel: ObservableObject {
-    @Published var rootNode: FileNode?
-    @Published var currentPath: String = FileManager.default.homeDirectoryForCurrentUser.path
+    @Published var rootNode: FileNode? {
+        didSet { rebuildViewCache() }
+    }
+    @Published var currentPath: String = FileManager.default.homeDirectoryForCurrentUser.path {
+        didSet { rebuildViewCache() }
+    }
     @Published var scanStats: ScanStats?
     @Published var isScanning: Bool = false
     @Published var isElevating: Bool = false
     @Published var scanProgress: ScanProgress?
-    @Published var scanOptions: ScanOptions = ScanOptions()
-    @Published var selectedPaths: Set<String> = []
+    @Published var scanOptions: ScanOptions = ScanOptions() {
+        didSet {
+            if oldValue.useAllocatedSize != scanOptions.useAllocatedSize {
+                rebuildViewCache()
+                recomputeSelectedTotalSize()
+            }
+        }
+    }
+    @Published var selectedPaths: Set<String> = [] {
+        didSet { recomputeSelectedTotalSize() }
+    }
     @Published var hoveredNodeID: String?
-    @Published var searchText: String = ""
+    @Published var searchText: String = "" {
+        didSet { rebuildFilteredChildren() }
+    }
     @Published var presets: [QuickScanPreset] = QuickScanPreset.defaultPresets()
     @Published var diskInfo: DiskVolumeInfo = DiskVolumeInfo.mainVolume()
+
+    // Cached derived state (avoids recursive tree lookups & sorting on every hover/redraw)
+    @Published private(set) var currentNode: FileNode?
+    @Published private(set) var displayedChildren: [FileNode] = []
+    @Published private(set) var breadcrumbs: [(name: String, path: String)] = []
+    @Published private(set) var selectedTotalSize: UInt64 = 0
+    @Published private(set) var hasPermissionDeniedInCurrentView: Bool = false
+    @Published private(set) var childrenRevision: Int = 0
 
     // Alerts & feedback
     @Published var errorMessage: String?
@@ -53,12 +76,59 @@ final class SpaceLensViewModel: ObservableObject {
     private var cancellationToken = ScanCancellationToken()
     private var toastTask: Task<Void, Never>?
 
-    var currentNode: FileNode? {
-        rootNode?.findNode(at: currentPath) ?? rootNode
+    var canNavigateUp: Bool {
+        guard let root = rootNode else { return false }
+        return currentPath != root.path && currentPath != "/"
     }
 
-    var displayedChildren: [FileNode] {
-        guard let node = currentNode else { return [] }
+    private func rebuildViewCache() {
+        let node = rootNode?.findNode(at: currentPath) ?? rootNode
+        currentNode = node
+
+        // Rebuild breadcrumbs
+        if let root = rootNode {
+            if currentPath == root.path {
+                breadcrumbs = [(root.name, root.path)]
+            } else {
+                var items: [(String, String)] = [(root.name, root.path)]
+                let relative: String
+                if root.path == "/" {
+                    relative = String(currentPath.dropFirst())
+                } else if currentPath.hasPrefix(root.path + "/") {
+                    relative = String(currentPath.dropFirst(root.path.count + 1))
+                } else {
+                    relative = ""
+                }
+                if !relative.isEmpty {
+                    var running = root.path
+                    for component in relative.split(separator: "/").map(String.init) {
+                        running = running == "/" ? "/\(component)" : "\(running)/\(component)"
+                        items.append((component, running))
+                    }
+                }
+                breadcrumbs = items
+            }
+        } else {
+            breadcrumbs = []
+        }
+
+        if let node {
+            hasPermissionDeniedInCurrentView = node.isPermissionDenied
+                || node.children.contains { $0.isPermissionDenied }
+                || (scanStats?.permissionDeniedCount ?? 0) > 0
+        } else {
+            hasPermissionDeniedInCurrentView = false
+        }
+
+        rebuildFilteredChildren()
+    }
+
+    private func rebuildFilteredChildren() {
+        guard let node = currentNode else {
+            displayedChildren = []
+            childrenRevision &+= 1
+            return
+        }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let list = node.children
         let filtered: [FileNode]
@@ -70,57 +140,27 @@ final class SpaceLensViewModel: ObservableObject {
                 (child.symlinkTarget?.lowercased().contains(query) ?? false)
             }
         }
-        return filtered.sorted {
-            $0.displaySize(useAllocated: scanOptions.useAllocatedSize) >
-            $1.displaySize(useAllocated: scanOptions.useAllocatedSize)
+        let useAllocated = scanOptions.useAllocatedSize
+        displayedChildren = filtered.sorted {
+            $0.displaySize(useAllocated: useAllocated) >
+            $1.displaySize(useAllocated: useAllocated)
         }
+        childrenRevision &+= 1
     }
 
-    var canNavigateUp: Bool {
-        guard let root = rootNode else { return false }
-        return currentPath != root.path && currentPath != "/"
-    }
-
-    var breadcrumbs: [(name: String, path: String)] {
-        guard let root = rootNode else { return [] }
-        if currentPath == root.path {
-            return [(root.name, root.path)]
+    private func recomputeSelectedTotalSize() {
+        guard let root = rootNode, !selectedPaths.isEmpty else {
+            selectedTotalSize = 0
+            return
         }
-
-        var items: [(String, String)] = [(root.name, root.path)]
-        let relative: String
-        if root.path == "/" {
-            relative = String(currentPath.dropFirst())
-        } else if currentPath.hasPrefix(root.path + "/") {
-            relative = String(currentPath.dropFirst(root.path.count + 1))
-        } else {
-            return [(root.name, root.path)]
-        }
-
-        var running = root.path
-        for component in relative.split(separator: "/").map(String.init) {
-            running = running == "/" ? "/\(component)" : "\(running)/\(component)"
-            items.append((component, running))
-        }
-        return items
-    }
-
-    var selectedTotalSize: UInt64 {
-        guard let root = rootNode else { return 0 }
+        let useAllocated = scanOptions.useAllocatedSize
         var total: UInt64 = 0
         for path in selectedPaths {
             if let node = root.findNode(at: path) {
-                total &+= node.displaySize(useAllocated: scanOptions.useAllocatedSize)
+                total &+= node.displaySize(useAllocated: useAllocated)
             }
         }
-        return total
-    }
-
-    var hasPermissionDeniedInCurrentView: Bool {
-        guard let current = currentNode else { return false }
-        if current.isPermissionDenied { return true }
-        return current.children.contains { $0.isPermissionDenied } ||
-            (scanStats?.permissionDeniedCount ?? 0) > 0
+        selectedTotalSize = total
     }
 
     func chooseFolderAndScan() {

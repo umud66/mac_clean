@@ -3,6 +3,8 @@ import SwiftUI
 
 struct BubbleCanvasView: View {
     @ObservedObject var viewModel: SpaceLensViewModel
+    @State private var cachedBubbles: [BubbleItem] = []
+    @State private var lastCanvasSize: CGSize = .zero
 
     var body: some View {
         ZStack {
@@ -59,15 +61,8 @@ struct BubbleCanvasView: View {
                 }
             } else {
                 GeometryReader { geo in
-                    let bubbles = BubbleLayout.layout(
-                        nodes: viewModel.displayedChildren,
-                        in: geo.size,
-                        useAllocatedSize: viewModel.scanOptions.useAllocatedSize,
-                        maxBubbles: 22
-                    )
-
                     ZStack {
-                        ForEach(bubbles) { bubble in
+                        ForEach(cachedBubbles) { bubble in
                             BubbleNodeView(
                                 bubble: bubble,
                                 isHovered: viewModel.hoveredNodeID == bubble.id,
@@ -117,7 +112,18 @@ struct BubbleCanvasView: View {
                             .position(bubble.center)
                         }
                     }
-                    .animation(.spring(response: 0.42, dampingFraction: 0.82), value: viewModel.currentPath)
+                    .animation(.spring(response: 0.36, dampingFraction: 0.84), value: viewModel.currentPath)
+                    .onAppear {
+                        recomputeBubbles(size: geo.size)
+                    }
+                    .onChange(of: geo.size) { _, newSize in
+                        if abs(newSize.width - lastCanvasSize.width) > 2 || abs(newSize.height - lastCanvasSize.height) > 2 {
+                            recomputeBubbles(size: newSize)
+                        }
+                    }
+                    .onChange(of: viewModel.childrenRevision) { _, _ in
+                        recomputeBubbles(size: geo.size)
+                    }
                 }
             }
 
@@ -136,6 +142,16 @@ struct BubbleCanvasView: View {
             }
         }
         .clipped()
+    }
+
+    private func recomputeBubbles(size: CGSize) {
+        lastCanvasSize = size
+        cachedBubbles = BubbleLayout.layout(
+            nodes: viewModel.displayedChildren,
+            in: size,
+            useAllocatedSize: viewModel.scanOptions.useAllocatedSize,
+            maxBubbles: 22
+        )
     }
 
     private func hoveredInspectorPill(_ node: FileNode) -> some View {

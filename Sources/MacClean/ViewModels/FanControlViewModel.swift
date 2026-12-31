@@ -31,6 +31,8 @@ final class FanControlViewModel: ObservableObject {
     private let tempMonitor = TemperatureMonitor()
     private let helperClient = FanHelperClient()
     private var pollTimer: Timer?
+    private var isPollingInFlight = false
+    private var sliderSaveDebounceTask: Task<Void, Never>?
     private var hasPreviousStageState = false
     private var lastSentRPMByFan: [Int: Double] = [:]
     private var initializedProfileFromHardware = false
@@ -50,21 +52,38 @@ final class FanControlViewModel: ObservableObject {
             errorMessage = error.localizedDescription
         }
 
-        refreshServiceStatus()
-        pollHardware()
+        // Perform initial SMC probe and LaunchDaemon check off the Main Thread so launch is instant.
+        isDaemonInstalled = FanDaemonInstaller.isDaemonInstalled
+        isLoginItemEnabled = FanDaemonInstaller.isLoginItemEnabled
+        bootstrapAsync()
+        startPolling()
+    }
 
-        // If persistent LaunchDaemon is already running, auto-restore the user's saved fan mode
-        // immediately with ZERO password prompts (essential for Launch at Login!).
-        if isDaemonRunning {
-            isHelperConnected = true
-            let savedMode = loadSavedMode()
-            if savedMode != .auto && !fans.isEmpty {
-                mode = savedMode
-                applyCurrentModeImmediately()
+    private func bootstrapAsync() {
+        let smcRef = smc
+        let monitor = tempMonitor
+        let sensorID = curveProfile.sensorID
+        let savedMode = loadSavedMode()
+
+        Task { [weak self] in
+            let snapshot: (Bool, [FanReading], [TemperatureReading]) = await Task.detached(priority: .utility) {
+                let daemonUp = FanDaemonInstaller.isDaemonRunning
+                let fans = smcRef?.readFans() ?? []
+                let temps = smcRef.map { monitor.readTemperatures(using: $0) } ?? []
+                return (daemonUp, fans, temps)
+            }.value
+
+            guard let self else { return }
+            let (daemonUp, readFans, readTemps) = snapshot
+            self.isDaemonRunning = daemonUp
+            if daemonUp { self.isHelperConnected = true }
+            self.applyHardwareSnapshot(readFans: readFans, readTemps: readTemps, sensorID: sensorID)
+
+            if daemonUp && savedMode != .auto && !readFans.isEmpty {
+                self.mode = savedMode
+                self.applyCurrentModeImmediately()
             }
         }
-
-        startPolling()
     }
 
     var primaryFan: FanReading? {
@@ -90,16 +109,22 @@ final class FanControlViewModel: ObservableObject {
 
     func refreshServiceStatus() {
         isDaemonInstalled = FanDaemonInstaller.isDaemonInstalled
-        isDaemonRunning = FanDaemonInstaller.isDaemonRunning
         isLoginItemEnabled = FanDaemonInstaller.isLoginItemEnabled
-        if isDaemonRunning {
-            isHelperConnected = true
+        Task { [weak self] in
+            let running = await Task.detached(priority: .utility) {
+                FanDaemonInstaller.isDaemonRunning
+            }.value
+            guard let self else { return }
+            self.isDaemonRunning = running
+            if running {
+                self.isHelperConnected = true
+            }
         }
     }
 
     func startPolling() {
         pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.pollHardware()
             }
@@ -107,16 +132,46 @@ final class FanControlViewModel: ObservableObject {
     }
 
     func pollHardware() {
-        guard let smc else { return }
-        let readFans = smc.readFans()
-        let readTemps = tempMonitor.readTemperatures(using: smc)
+        guard let smc, !isPollingInFlight else { return }
+        isPollingInFlight = true
+        let monitor = tempMonitor
+        let sensorID = curveProfile.sensorID
 
-        fans = readFans
-        temperatures = readTemps
-        currentControlTemp = TemperatureMonitor.resolveControlTemperature(
-            sensorID: curveProfile.sensorID,
+        Task { [weak self] in
+            let result: ([FanReading], [TemperatureReading]) = await Task.detached(priority: .utility) {
+                let readFans = smc.readFans()
+                let readTemps = monitor.readTemperatures(using: smc)
+                return (readFans, readTemps)
+            }.value
+
+            guard let self else { return }
+            self.isPollingInFlight = false
+            self.applyHardwareSnapshot(readFans: result.0, readTemps: result.1, sensorID: sensorID)
+        }
+    }
+
+    private func applyHardwareSnapshot(
+        readFans: [FanReading],
+        readTemps: [TemperatureReading],
+        sensorID: String
+    ) {
+        // Only mutate @Published properties when values meaningfully changed to prevent unnecessary redraws.
+        if readFans != fans {
+            fans = readFans
+        }
+        let newControlTemp = TemperatureMonitor.resolveControlTemperature(
+            sensorID: sensorID,
             readings: readTemps
         )
+        if let newControlTemp, let oldTemp = currentControlTemp {
+            if abs(newControlTemp - oldTemp) >= 0.2 {
+                currentControlTemp = newControlTemp
+                temperatures = readTemps
+            }
+        } else if newControlTemp != currentControlTemp || temperatures.isEmpty {
+            currentControlTemp = newControlTemp
+            temperatures = readTemps
+        }
 
         if !initializedProfileFromHardware, let fan = readFans.first {
             initializedProfileFromHardware = true
@@ -221,9 +276,18 @@ final class FanControlViewModel: ObservableObject {
     func applyManualRPM(_ rpm: Double) {
         let clamped = min(hardwareMaxRPM, max(hardwareMinRPM, rpm)).rounded()
         manualTargetRPM = clamped
-        saveManualRPM(clamped)
-        guard mode == .manual, isHelperConnected else { return }
-        sendRPMToAllFans(clamped, force: true)
+        guard mode == .manual, isHelperConnected else {
+            saveManualRPM(clamped)
+            return
+        }
+        // Debounce SMC writes and disk persistence while dragging slider
+        sliderSaveDebounceTask?.cancel()
+        sliderSaveDebounceTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.saveManualRPM(clamped)
+            self.sendRPMToAllFans(clamped, force: true)
+        }
     }
 
     func installPersistentDaemon() {
@@ -326,9 +390,15 @@ final class FanControlViewModel: ObservableObject {
 
     func sortAndSaveStages() {
         curveProfile.stages.sort { $0.upperTempCelsius < $1.upperTempCelsius }
-        saveProfile()
-        if mode == .stagedCurve {
-            evaluateAndApplyCurveIfNeeded(forceSend: true)
+        // Debounce UserDefaults encoding & SMC dispatch while user drags sliders
+        sliderSaveDebounceTask?.cancel()
+        sliderSaveDebounceTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.saveProfile()
+            if self.mode == .stagedCurve {
+                self.evaluateAndApplyCurveIfNeeded(forceSend: true)
+            }
         }
     }
 
