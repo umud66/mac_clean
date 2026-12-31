@@ -26,13 +26,36 @@ struct BubbleCanvasView: View {
             )
 
             if viewModel.displayedChildren.isEmpty {
-                VStack(spacing: 12) {
+                VStack(spacing: 14) {
                     Image(systemName: "circle.hexagongrid")
-                        .font(.system(size: 48, weight: .thin))
-                        .foregroundStyle(.white.opacity(0.35))
-                    Text(viewModel.rootNode == nil ? "从左侧选择一个目录开始空间透镜扫描" : "此目录下没有可展示的项目")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .font(.system(size: 52, weight: .thin))
+                        .foregroundStyle(.white.opacity(0.45))
+                    Text(viewModel.rootNode == nil ? "空间透镜已就绪" : "此目录下没有可展示的项目")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.88))
+                    if viewModel.rootNode == nil {
+                        Text("从左侧选择一个快速扫描入口，或点击下方按钮手动开始扫描")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.white.opacity(0.62))
+                        HStack(spacing: 10) {
+                            Button {
+                                viewModel.startScan(path: FileManager.default.homeDirectoryForCurrentUser.path)
+                            } label: {
+                                Label("扫描个人主目录 (~)", systemImage: "play.fill")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+
+                            Button {
+                                viewModel.chooseFolderAndScan()
+                            } label: {
+                                Label("选择目录...", systemImage: "folder.badge.plus")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
+                        }
+                        .padding(.top, 4)
+                    }
                 }
             } else {
                 GeometryReader { geo in

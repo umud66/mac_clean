@@ -1,7 +1,7 @@
 import Foundation
 import MacCleanCore
 
-// Headless CLI mode for privileged scanning invoked via PrivilegeHelper.scanAsRoot(...)
+// 1. Headless CLI mode for privileged disk scanning invoked via PrivilegeHelper.scanAsRoot(...)
 if let scanFlagIndex = CommandLine.arguments.firstIndex(of: "--privileged-scan"),
    scanFlagIndex + 1 < CommandLine.arguments.count {
     let targetPath = CommandLine.arguments[scanFlagIndex + 1]
@@ -33,6 +33,34 @@ if let scanFlagIndex = CommandLine.arguments.firstIndex(of: "--privileged-scan")
         }
         exit(1)
     }
+}
+
+// 2. Headless root helper daemon for SMC fan speed control (auto-restores Auto mode when parent exits)
+if CommandLine.arguments.contains("--fan-helper") {
+    func argValue(_ flag: String) -> String? {
+        guard let idx = CommandLine.arguments.firstIndex(of: flag),
+              idx + 1 < CommandLine.arguments.count else { return nil }
+        return CommandLine.arguments[idx + 1]
+    }
+
+    guard let socketPath = argValue("--socket"),
+          let uidStr = argValue("--uid"), let uid = uid_t(uidStr),
+          let gidStr = argValue("--gid"), let gid = gid_t(gidStr) else {
+        fputs("MacClean fan-helper: missing required arguments\n", stderr)
+        exit(1)
+    }
+
+    // `--parent-pid` is optional: omitted when running as persistent system LaunchDaemon (0 = no watchdog exit).
+    let parentPID: pid_t = argValue("--parent-pid").flatMap { pid_t($0) } ?? 0
+    let daemonize = CommandLine.arguments.contains("--daemonize")
+    let code = FanHelperServer.run(
+        socketPath: socketPath,
+        parentPID: parentPID,
+        clientUID: uid,
+        clientGID: gid,
+        daemonize: daemonize
+    )
+    exit(code)
 }
 
 MacCleanApp.main()

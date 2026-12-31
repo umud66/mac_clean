@@ -3,56 +3,62 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var viewModel: SpaceLensViewModel
+    @ObservedObject var fanViewModel: FanControlViewModel
+    @State private var selectedSection: AppSection = .spaceLens
 
     var body: some View {
         HStack(spacing: 0) {
-            SidebarView(viewModel: viewModel)
+            SidebarView(
+                viewModel: viewModel,
+                fanViewModel: fanViewModel,
+                selectedSection: $selectedSection
+            )
 
             Divider()
 
-            VStack(spacing: 0) {
-                topNavigationBar
-                Divider()
+            if selectedSection == .fanControl {
+                FanControlView(viewModel: fanViewModel)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(spacing: 0) {
+                    topNavigationBar
+                    Divider()
 
-                // Main Space Lens split: Left File List + Right Bubble Map
-                ZStack {
-                    HSplitView {
-                        FileListView(viewModel: viewModel)
-                            .frame(minWidth: 340, idealWidth: 410, maxWidth: 540)
+                    // Main Space Lens split: Left File List + Right Bubble Map
+                    ZStack {
+                        HSplitView {
+                            FileListView(viewModel: viewModel)
+                                .frame(minWidth: 340, idealWidth: 410, maxWidth: 540)
 
-                        BubbleCanvasView(viewModel: viewModel)
-                            .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
-                    }
-
-                    if viewModel.isScanning {
-                        scanningOverlay
-                    }
-
-                    if let toast = viewModel.toastMessage {
-                        VStack {
-                            Spacer()
-                            Text(toast)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(.black.opacity(0.78), in: Capsule())
-                                .shadow(radius: 8)
-                                .padding(.bottom, viewModel.selectedPaths.isEmpty ? 18 : 66)
+                            BubbleCanvasView(viewModel: viewModel)
+                                .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
                         }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .animation(.easeInOut(duration: 0.2), value: viewModel.toastMessage)
+
+                        if viewModel.isScanning {
+                            scanningOverlay
+                        }
+
+                        if let toast = viewModel.toastMessage {
+                            VStack {
+                                Spacer()
+                                Text(toast)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(.black.opacity(0.78), in: Capsule())
+                                    .shadow(radius: 8)
+                                    .padding(.bottom, viewModel.selectedPaths.isEmpty ? 18 : 66)
+                            }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .animation(.easeInOut(duration: 0.2), value: viewModel.toastMessage)
+                        }
+                    }
+
+                    if !viewModel.selectedPaths.isEmpty {
+                        CleanupBarView(viewModel: viewModel)
                     }
                 }
-
-                if !viewModel.selectedPaths.isEmpty {
-                    CleanupBarView(viewModel: viewModel)
-                }
-            }
-        }
-        .onAppear {
-            if viewModel.rootNode == nil && !viewModel.isScanning {
-                viewModel.startScan(path: FileManager.default.homeDirectoryForCurrentUser.path)
             }
         }
         .alert("操作提示", isPresented: Binding(

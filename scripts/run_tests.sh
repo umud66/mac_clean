@@ -32,11 +32,17 @@ swiftc "${VFS_FLAGS[@]}" \
     -module-name MacCleanCore \
     -o "${BUILD_TMP}/libMacCleanCore.dylib" \
     -emit-module-path "${BUILD_TMP}/MacCleanCore.swiftmodule" \
+    -framework IOKit \
     Sources/MacCleanCore/Models/FileNode.swift \
     Sources/MacCleanCore/Scanner/DiskScanner.swift \
     Sources/MacCleanCore/Layout/BubbleLayout.swift \
     Sources/MacCleanCore/Privilege/PrivilegeHelper.swift \
-    Sources/MacCleanCore/Deletion/FileDeleter.swift
+    Sources/MacCleanCore/Deletion/FileDeleter.swift \
+    Sources/MacCleanCore/Fan/FanModels.swift \
+    Sources/MacCleanCore/Fan/AppleSMC.swift \
+    Sources/MacCleanCore/Fan/TemperatureMonitor.swift \
+    Sources/MacCleanCore/Fan/FanCurveEvaluator.swift \
+    Sources/MacCleanCore/Fan/FanControlHelper.swift
 
 cat > "${BUILD_TMP}/test_main.swift" <<'SWIFT'
 import CoreGraphics
@@ -145,7 +151,52 @@ runTest("Bubble layout produces non-overlapping circles") {
     }
 }
 
-print("All 5 test suites passed!")
+runTest("Multi-stage fan curve evaluation with hysteresis") {
+    let profile = FanCurveProfile(
+        stages: [
+            TemperatureStage(upperTempCelsius: 50, targetRPM: 1200),
+            TemperatureStage(upperTempCelsius: 60, targetRPM: 2000),
+            TemperatureStage(upperTempCelsius: 75, targetRPM: 3200)
+        ],
+        overflowRPM: 4800,
+        hysteresisCelsius: 2.0,
+        interpolation: .stepped
+    )
+
+    // <= 50°C -> stage 0 (1200)
+    let r1 = FanCurveEvaluator.evaluate(temperature: 48, profile: profile, previousStageIndex: nil, hasPreviousState: false, minRPM: 1000, maxRPM: 4800)
+    assert(r1.activeStageIndex == 0 && r1.targetRPM == 1200, "Expected stage 0 / 1200, got \(r1)")
+
+    // 55°C -> stage 1 (2000)
+    let r2 = FanCurveEvaluator.evaluate(temperature: 55, profile: profile, previousStageIndex: 0, hasPreviousState: true, minRPM: 1000, maxRPM: 4800)
+    assert(r2.activeStageIndex == 1 && r2.targetRPM == 2000, "Expected stage 1 / 2000, got \(r2)")
+
+    // Drop to 49°C (within 2°C hysteresis of 50°C boundary) -> stays at stage 1 (2000)
+    let r3 = FanCurveEvaluator.evaluate(temperature: 49, profile: profile, previousStageIndex: 1, hasPreviousState: true, minRPM: 1000, maxRPM: 4800)
+    assert(r3.activeStageIndex == 1 && r3.targetRPM == 2000, "Hysteresis should keep stage 1 at 49°C, got \(r3)")
+
+    // Drop to 47.5°C (below 50 - 2) -> drops to stage 0 (1200)
+    let r4 = FanCurveEvaluator.evaluate(temperature: 47.5, profile: profile, previousStageIndex: 1, hasPreviousState: true, minRPM: 1000, maxRPM: 4800)
+    assert(r4.activeStageIndex == 0 && r4.targetRPM == 1200, "Should drop to stage 0 at 47.5°C, got \(r4)")
+
+    // Overflow (> 75°C) -> 4800
+    let r5 = FanCurveEvaluator.evaluate(temperature: 82, profile: profile, previousStageIndex: 2, hasPreviousState: true, minRPM: 1000, maxRPM: 4800)
+    assert(r5.activeStageIndex == nil && r5.targetRPM == 4800, "Expected overflow 4800, got \(r5)")
+}
+
+runTest("SMC flt and fpe2 encoding roundtrip") {
+    let fltBytes = try AppleSMC.encodeNumber(2450.0, dataType: "flt ", dataSize: 4)
+    let fltVal = AppleSMC.SMCValue(key: "F0Tg", dataType: "flt ", dataSize: 4, bytes: fltBytes)
+    let fltDecoded = try AppleSMC.decodeNumber(fltVal)
+    assert(abs(fltDecoded - 2450.0) < 0.01, "flt roundtrip mismatch: \(fltDecoded)")
+
+    let fpeBytes = try AppleSMC.encodeNumber(2450.0, dataType: "fpe2", dataSize: 2)
+    let fpeVal = AppleSMC.SMCValue(key: "F0Tg", dataType: "fpe2", dataSize: 2, bytes: fpeBytes)
+    let fpeDecoded = try AppleSMC.decodeNumber(fpeVal)
+    assert(abs(fpeDecoded - 2450.0) < 0.5, "fpe2 roundtrip mismatch: \(fpeDecoded)")
+}
+
+print("All 7 test suites passed!")
 SWIFT
 
 echo "==> Compiling and running test runner..."

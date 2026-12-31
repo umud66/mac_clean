@@ -103,14 +103,16 @@ final class MacCleanCoreTests: XCTestCase {
     }
 
     func testBubbleLayoutProducesNonOverlappingCirclesInsideCanvas() {
-        let nodes = (0..<15).map { idx in
-            FileNode(
+        var nodes: [FileNode] = []
+        for idx in 0..<15 {
+            let size: UInt64 = UInt64(15 - idx) * 10_000_000
+            nodes.append(FileNode(
                 name: "Folder \(idx)",
                 path: "/tmp/folder-\(idx)",
                 kind: .directory,
-                allocatedSize: UInt64((15 - idx) * 10_000_000),
-                logicalSize: UInt64((15 - idx) * 10_000_000)
-            )
+                allocatedSize: size,
+                logicalSize: size
+            ))
         }
         let canvas = CGSize(width: 800, height: 600)
         let bubbles = BubbleLayout.layout(nodes: nodes, in: canvas, maxBubbles: 20)
@@ -125,5 +127,48 @@ final class MacCleanCoreTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(dist + 0.5, b.radius + other.radius)
             }
         }
+    }
+
+    func testMultiStageFanCurveAndHysteresis() {
+        let profile = FanCurveProfile(
+            stages: [
+                TemperatureStage(upperTempCelsius: 50, targetRPM: 1200),
+                TemperatureStage(upperTempCelsius: 60, targetRPM: 2000),
+                TemperatureStage(upperTempCelsius: 75, targetRPM: 3200)
+            ],
+            overflowRPM: 4800,
+            hysteresisCelsius: 2.0,
+            interpolation: .stepped
+        )
+
+        let r1 = FanCurveEvaluator.evaluate(temperature: 48, profile: profile, previousStageIndex: nil, hasPreviousState: false, minRPM: 1000, maxRPM: 4800)
+        XCTAssertEqual(r1.activeStageIndex, 0)
+        XCTAssertEqual(r1.targetRPM, 1200)
+
+        let r2 = FanCurveEvaluator.evaluate(temperature: 55, profile: profile, previousStageIndex: 0, hasPreviousState: true, minRPM: 1000, maxRPM: 4800)
+        XCTAssertEqual(r2.activeStageIndex, 1)
+        XCTAssertEqual(r2.targetRPM, 2000)
+
+        let r3 = FanCurveEvaluator.evaluate(temperature: 49, profile: profile, previousStageIndex: 1, hasPreviousState: true, minRPM: 1000, maxRPM: 4800)
+        XCTAssertEqual(r3.activeStageIndex, 1)
+        XCTAssertEqual(r3.targetRPM, 2000)
+
+        let r4 = FanCurveEvaluator.evaluate(temperature: 47.5, profile: profile, previousStageIndex: 1, hasPreviousState: true, minRPM: 1000, maxRPM: 4800)
+        XCTAssertEqual(r4.activeStageIndex, 0)
+        XCTAssertEqual(r4.targetRPM, 1200)
+
+        let r5 = FanCurveEvaluator.evaluate(temperature: 82, profile: profile, previousStageIndex: 2, hasPreviousState: true, minRPM: 1000, maxRPM: 4800)
+        XCTAssertNil(r5.activeStageIndex)
+        XCTAssertEqual(r5.targetRPM, 4800)
+    }
+
+    func testSMCEncodingRoundtrip() throws {
+        let fltBytes = try AppleSMC.encodeNumber(2450.0, dataType: "flt ", dataSize: 4)
+        let fltVal = AppleSMC.SMCValue(key: "F0Tg", dataType: "flt ", dataSize: 4, bytes: fltBytes)
+        XCTAssertEqual(try AppleSMC.decodeNumber(fltVal), 2450.0, accuracy: 0.01)
+
+        let fpeBytes = try AppleSMC.encodeNumber(2450.0, dataType: "fpe2", dataSize: 2)
+        let fpeVal = AppleSMC.SMCValue(key: "F0Tg", dataType: "fpe2", dataSize: 2, bytes: fpeBytes)
+        XCTAssertEqual(try AppleSMC.decodeNumber(fpeVal), 2450.0, accuracy: 0.5)
     }
 }

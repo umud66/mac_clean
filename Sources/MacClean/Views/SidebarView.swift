@@ -3,6 +3,8 @@ import SwiftUI
 
 struct SidebarView: View {
     @ObservedObject var viewModel: SpaceLensViewModel
+    @ObservedObject var fanViewModel: FanControlViewModel
+    @Binding var selectedSection: AppSection
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -18,7 +20,7 @@ struct SidebarView: View {
                             )
                         )
                         .frame(width: 34, height: 34)
-                    Image(systemName: "circle.hexagongrid.fill")
+                    Image(systemName: selectedSection.systemImage)
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white)
                 }
@@ -26,7 +28,7 @@ struct SidebarView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("MacClean")
                         .font(.system(size: 15, weight: .bold))
-                    Text("空间透镜 Space Lens")
+                    Text(selectedSection == .spaceLens ? "空间透镜 Space Lens" : "风扇与多阶段温控")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -35,12 +37,43 @@ struct SidebarView: View {
             .padding(.horizontal, 14)
             .padding(.top, 14)
 
+            // Module Switcher
+            HStack(spacing: 6) {
+                ForEach(AppSection.allCases) { section in
+                    let isSelected = selectedSection == section
+                    Button {
+                        selectedSection = section
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: section.systemImage)
+                                .font(.system(size: 11.5, weight: .semibold))
+                            Text(section.rawValue)
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(
+                            isSelected ? Color.accentColor : Color.primary.opacity(0.05),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
+                        .foregroundStyle(isSelected ? .white : .primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+
+            // Compact Live Thermal & Fan Status Card (clickable to jump to Fan Control)
+            fanMiniStatusCard
+                .padding(.horizontal, 12)
+
             // Disk Capacity Card
             diskOverviewCard
                 .padding(.horizontal, 12)
 
             // Custom Directory Picker Button
             Button {
+                selectedSection = .spaceLens
                 viewModel.chooseFolderAndScan()
             } label: {
                 HStack(spacing: 8) {
@@ -161,9 +194,38 @@ struct SidebarView: View {
         )
     }
 
+    private var fanMiniStatusCard: some View {
+        Button {
+            selectedSection = .fanControl
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "fan.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(fanViewModel.mode == .auto ? .green : .blue)
+                Text(fanViewModel.primaryFan.map { "\(Int($0.currentRPM.rounded())) RPM" } ?? "无风扇")
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                Spacer()
+                if let temp = fanViewModel.currentControlTemp {
+                    Text(String(format: "%.1f°C", temp))
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(temp >= 75 ? .orange : .secondary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
     private func presetRow(_ preset: QuickScanPreset) -> some View {
-        let isActive = viewModel.rootNode?.path == preset.path
+        let isActive = selectedSection == .spaceLens && viewModel.rootNode?.path == preset.path
         return Button {
+            selectedSection = .spaceLens
             viewModel.startScan(path: preset.path)
         } label: {
             HStack(spacing: 10) {

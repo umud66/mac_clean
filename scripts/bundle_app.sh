@@ -44,11 +44,17 @@ swiftc "${VFS_FLAGS[@]}" \
     -Xlinker -install_name -Xlinker "@rpath/libMacCleanCore.dylib" \
     -o "${BUILD_TMP}/libMacCleanCore.dylib" \
     -emit-module-path "${BUILD_TMP}/MacCleanCore.swiftmodule" \
+    -framework IOKit \
     Sources/MacCleanCore/Models/FileNode.swift \
     Sources/MacCleanCore/Scanner/DiskScanner.swift \
     Sources/MacCleanCore/Layout/BubbleLayout.swift \
     Sources/MacCleanCore/Privilege/PrivilegeHelper.swift \
-    Sources/MacCleanCore/Deletion/FileDeleter.swift
+    Sources/MacCleanCore/Deletion/FileDeleter.swift \
+    Sources/MacCleanCore/Fan/FanModels.swift \
+    Sources/MacCleanCore/Fan/AppleSMC.swift \
+    Sources/MacCleanCore/Fan/TemperatureMonitor.swift \
+    Sources/MacCleanCore/Fan/FanCurveEvaluator.swift \
+    Sources/MacCleanCore/Fan/FanControlHelper.swift
 
 echo "==> Compiling ${APP_NAME}..."
 CLANG_MODULE_CACHE_PATH="${BUILD_TMP}/clang" \
@@ -64,10 +70,12 @@ swiftc "${VFS_FLAGS[@]}" \
     Sources/MacClean/main.swift \
     Sources/MacClean/MacCleanApp.swift \
     Sources/MacClean/ViewModels/SpaceLensViewModel.swift \
+    Sources/MacClean/ViewModels/FanControlViewModel.swift \
     Sources/MacClean/Views/SidebarView.swift \
     Sources/MacClean/Views/FileListView.swift \
     Sources/MacClean/Views/BubbleCanvasView.swift \
     Sources/MacClean/Views/CleanupBarView.swift \
+    Sources/MacClean/Views/FanControlView.swift \
     Sources/MacClean/Views/ContentView.swift
 
 echo "==> Assembling ${APP_BUNDLE}..."
@@ -75,6 +83,9 @@ rm -rf "${APP_BUNDLE}"
 mkdir -p "${MACOS_DIR}" "${FRAMEWORKS_DIR}" "${RESOURCES_DIR}"
 cp "${BUILD_TMP}/${APP_NAME}" "${MACOS_DIR}/${APP_NAME}"
 cp "${BUILD_TMP}/libMacCleanCore.dylib" "${FRAMEWORKS_DIR}/libMacCleanCore.dylib"
+if [[ -f "${ROOT_DIR}/Resources/AppIcon.icns" ]]; then
+    cp "${ROOT_DIR}/Resources/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
+fi
 chmod +x "${MACOS_DIR}/${APP_NAME}"
 
 cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
@@ -94,6 +105,8 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
     <string>MacClean</string>
     <key>CFBundleDisplayName</key>
     <string>MacClean</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
