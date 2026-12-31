@@ -56,3 +56,21 @@ jobs:
           files: |
             dist/MacClean-macos-arm64.zip
             dist/MacClean-macos-arm64.zip.sha256
+
+      - name: Update rolling 'latest' Release on main push or manual run
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest Build
+          prerelease: true
+          body: |
+            自动构建的最新版本（Commit: `${{ github.sha }}`）。
+
+            首次打开如遇到 macOS 提示，请先执行：
+            ```bash
+            xattr -cr /path/to/MacClean.app
+            ```
+          files: |
+            dist/MacClean-macos-arm64.zip
+            dist/MacClean-macos-arm64.zip.sha256
