@@ -171,4 +171,28 @@ final class MacCleanCoreTests: XCTestCase {
         let fpeVal = AppleSMC.SMCValue(key: "F0Tg", dataType: "fpe2", dataSize: 2, bytes: fpeBytes)
         XCTAssertEqual(try AppleSMC.decodeNumber(fpeVal), 2450.0, accuracy: 0.5)
     }
+
+    func testCleanupRuleGlobScanning() throws {
+        let dir = tempDir.appendingPathComponent("cleanup_glob", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(repeating: 0x22, count: 8192).write(to: dir.appendingPathComponent("installer.dmg"))
+        try Data(repeating: 0x33, count: 4096).write(to: dir.appendingPathComponent("notes.txt"))
+
+        let rule = CleanupRule(
+            id: "test-dmg",
+            name: "Test DMG",
+            description: "Test",
+            category: .installers,
+            safety: .moderate,
+            patterns: ["\(dir.path)/*.dmg"]
+        )
+        let matches = CleanupScanner().scan(
+            rules: [rule],
+            options: ScanOptions(stayOnSameVolume: true, deduplicateHardlinks: true, useAllocatedSize: false)
+        )
+        XCTAssertEqual(matches.count, 1)
+        XCTAssertEqual(matches[0].matchedPaths.count, 1)
+        XCTAssertEqual(matches[0].totalBytes, 8192)
+        XCTAssertGreaterThanOrEqual(CleanupRule.builtInRules.count, 20)
+    }
 }

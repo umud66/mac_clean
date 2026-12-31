@@ -4,6 +4,7 @@ import SwiftUI
 
 enum AppSection: String, CaseIterable, Identifiable {
     case spaceLens = "空间透镜"
+    case smartCleanup = "智能清理"
     case fanControl = "风扇温控"
 
     var id: String { rawValue }
@@ -11,6 +12,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .spaceLens: return "circle.hexagongrid.fill"
+        case .smartCleanup: return "sparkles"
         case .fanControl: return "fan.fill"
         }
     }
@@ -18,6 +20,7 @@ enum AppSection: String, CaseIterable, Identifiable {
 
 struct MacCleanApp: App {
     @StateObject private var spaceLensVM = SpaceLensViewModel()
+    @StateObject private var smartCleanupVM = SmartCleanupViewModel()
     @StateObject private var fanControlVM = FanControlViewModel()
 
     init() {
@@ -26,7 +29,11 @@ struct MacCleanApp: App {
 
     var body: some Scene {
         Window("MacClean", id: "main") {
-            ContentView(viewModel: spaceLensVM, fanViewModel: fanControlVM)
+            ContentView(
+                viewModel: spaceLensVM,
+                cleanupViewModel: smartCleanupVM,
+                fanViewModel: fanControlVM
+            )
                 .frame(minWidth: 1080, minHeight: 680)
                 .onAppear {
                     if CommandLine.arguments.contains("--background") {

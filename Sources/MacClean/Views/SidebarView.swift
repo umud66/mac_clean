@@ -28,7 +28,7 @@ struct SidebarView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("MacClean")
                         .font(.system(size: 15, weight: .bold))
-                    Text(selectedSection == .spaceLens ? "空间透镜 Space Lens" : "风扇与多阶段温控")
+                    Text(sectionSubtitle)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -37,18 +37,18 @@ struct SidebarView: View {
             .padding(.horizontal, 14)
             .padding(.top, 14)
 
-            // Module Switcher
-            HStack(spacing: 6) {
+            // Module Switcher (3 modules)
+            HStack(spacing: 4) {
                 ForEach(AppSection.allCases) { section in
                     let isSelected = selectedSection == section
                     Button {
                         selectedSection = section
                     } label: {
-                        HStack(spacing: 5) {
+                        VStack(spacing: 3) {
                             Image(systemName: section.systemImage)
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(section.rawValue)
                                 .font(.system(size: 12, weight: .semibold))
+                            Text(section.rawValue)
+                                .font(.system(size: 10.5, weight: .semibold))
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
@@ -141,6 +141,14 @@ struct SidebarView: View {
         }
         .frame(width: 248)
         .background(.ultraThinMaterial)
+    }
+
+    private var sectionSubtitle: String {
+        switch selectedSection {
+        case .spaceLens: return "空间透镜 Space Lens"
+        case .smartCleanup: return "内置智能清理规则"
+        case .fanControl: return "风扇与多阶段温控"
+        }
     }
 
     private var diskOverviewCard: some View {

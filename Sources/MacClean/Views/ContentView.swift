@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var viewModel: SpaceLensViewModel
+    @ObservedObject var cleanupViewModel: SmartCleanupViewModel
     @ObservedObject var fanViewModel: FanControlViewModel
     @State private var selectedSection: AppSection = .spaceLens
 
@@ -19,6 +20,12 @@ struct ContentView: View {
             if selectedSection == .fanControl {
                 FanControlView(viewModel: fanViewModel)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if selectedSection == .smartCleanup {
+                SmartCleanupView(viewModel: cleanupViewModel) { path in
+                    selectedSection = .spaceLens
+                    viewModel.startScan(path: path)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(spacing: 0) {
                     topNavigationBar

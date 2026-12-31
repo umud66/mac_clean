@@ -42,7 +42,9 @@ swiftc ${VFS_FLAGS[@]+"${VFS_FLAGS[@]}"} \
     Sources/MacCleanCore/Fan/AppleSMC.swift \
     Sources/MacCleanCore/Fan/TemperatureMonitor.swift \
     Sources/MacCleanCore/Fan/FanCurveEvaluator.swift \
-    Sources/MacCleanCore/Fan/FanControlHelper.swift
+    Sources/MacCleanCore/Fan/FanControlHelper.swift \
+    Sources/MacCleanCore/Cleanup/CleanupRule.swift \
+    Sources/MacCleanCore/Cleanup/CleanupScanner.swift
 
 cat > "${BUILD_TMP}/test_main.swift" <<'SWIFT'
 import CoreGraphics
@@ -196,7 +198,31 @@ runTest("SMC flt and fpe2 encoding roundtrip") {
     assert(abs(fpeDecoded - 2450.0) < 0.5, "fpe2 roundtrip mismatch: \(fpeDecoded)")
 }
 
-print("All 7 test suites passed!")
+runTest("Built-in cleanup rules scan & glob matching") {
+    let dir = tempBase.appendingPathComponent("cleantest", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try Data(repeating: 0x22, count: 8192).write(to: dir.appendingPathComponent("a.dmg"))
+    try Data(repeating: 0x33, count: 4096).write(to: dir.appendingPathComponent("b.txt"))
+
+    let rule = CleanupRule(
+        id: "test-dmg",
+        name: "Test DMG",
+        description: "Test",
+        category: .installers,
+        safety: .moderate,
+        patterns: ["\(dir.path)/*.dmg"]
+    )
+    let matches = CleanupScanner().scan(
+        rules: [rule],
+        options: ScanOptions(stayOnSameVolume: true, deduplicateHardlinks: true, useAllocatedSize: false)
+    )
+    assert(matches.count == 1, "Expected 1 match")
+    assert(matches[0].matchedPaths.count == 1 && matches[0].matchedPaths[0].hasSuffix("a.dmg"), "Should match only a.dmg")
+    assert(matches[0].totalBytes == 8192, "Expected 8192 bytes, got \(matches[0].totalBytes)")
+    assert(CleanupRule.builtInRules.count >= 20, "Expected at least 20 built-in rules")
+}
+
+print("All 8 test suites passed!")
 SWIFT
 
 echo "==> Compiling and running test runner..."
