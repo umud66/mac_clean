@@ -26,7 +26,7 @@ fi
 echo "==> Building MacCleanCore for testing..."
 CLANG_MODULE_CACHE_PATH="${BUILD_TMP}/clang" \
 SWIFT_MODULE_CACHE_PATH="${BUILD_TMP}/clang" \
-swiftc "${VFS_FLAGS[@]}" \
+swiftc ${VFS_FLAGS[@]+"${VFS_FLAGS[@]}"} \
     -target arm64-apple-macosx14.0 \
     -emit-module -emit-library \
     -module-name MacCleanCore \
@@ -202,7 +202,7 @@ SWIFT
 echo "==> Compiling and running test runner..."
 CLANG_MODULE_CACHE_PATH="${BUILD_TMP}/clang" \
 SWIFT_MODULE_CACHE_PATH="${BUILD_TMP}/clang" \
-swiftc "${VFS_FLAGS[@]}" \
+swiftc ${VFS_FLAGS[@]+"${VFS_FLAGS[@]}"} \
     -target arm64-apple-macosx14.0 \
     -I "${BUILD_TMP}" \
     -L "${BUILD_TMP}" \
