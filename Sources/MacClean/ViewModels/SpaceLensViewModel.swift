@@ -335,6 +335,30 @@ final class SpaceLensViewModel: ObservableObject {
         selectedPaths.removeAll()
     }
 
+    var selectableDisplayedPaths: [String] {
+        displayedChildren
+            .filter { !$0.isMountPoint && !FileDeleter.isProtectedPath($0.path) }
+            .map(\.path)
+    }
+
+    var isAllDisplayedSelected: Bool {
+        let selectable = selectableDisplayedPaths
+        guard !selectable.isEmpty else { return false }
+        return selectable.allSatisfy { selectedPaths.contains($0) }
+    }
+
+    func selectAllInCurrentDirectory() {
+        selectedPaths.formUnion(selectableDisplayedPaths)
+    }
+
+    func toggleSelectAllInCurrentDirectory() {
+        if isAllDisplayedSelected {
+            selectedPaths.subtract(selectableDisplayedPaths)
+        } else {
+            selectAllInCurrentDirectory()
+        }
+    }
+
     func requestDelete(paths: [String], mode: DeletionMode) {
         guard !paths.isEmpty else { return }
         if mode == .permanentDelete {

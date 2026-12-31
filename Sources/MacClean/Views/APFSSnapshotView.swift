@@ -320,6 +320,18 @@ struct APFSSnapshotView: View {
 
             Spacer()
 
+            let allDeletableSelected = !viewModel.deletableSnapshots.isEmpty
+                && viewModel.deletableSnapshots.allSatisfy { viewModel.selectedSnapshotIDs.contains($0.id) }
+            Button(allDeletableSelected ? "取消全选" : "全选可删快照") {
+                if allDeletableSelected {
+                    viewModel.clearSelection()
+                } else {
+                    viewModel.selectAllDeletable()
+                }
+            }
+            .buttonStyle(.bordered)
+            .disabled(viewModel.isDeleting || viewModel.deletableSnapshots.isEmpty)
+
             Button("清空选择") {
                 viewModel.clearSelection()
             }

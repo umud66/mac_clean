@@ -21,6 +21,12 @@ struct CleanupBarView: View {
 
             Spacer()
 
+            Button(viewModel.isAllDisplayedSelected ? "取消全选" : "全选当前目录") {
+                viewModel.toggleSelectAllInCurrentDirectory()
+            }
+            .buttonStyle(.bordered)
+            .disabled(viewModel.isDeleting || viewModel.selectableDisplayedPaths.isEmpty)
+
             Button("清空选择") {
                 viewModel.clearSelection()
             }

@@ -133,6 +133,18 @@ final class SmartCleanupViewModel: ObservableObject {
         }
     }
 
+    var isAllSelected: Bool {
+        !matches.isEmpty && matches.allSatisfy { selectedRuleIDs.contains($0.id) }
+    }
+
+    func toggleSelectAll() {
+        if isAllSelected {
+            selectedRuleIDs.removeAll()
+        } else {
+            selectedRuleIDs = Set(matches.map(\.id))
+        }
+    }
+
     func clearSelection() {
         selectedRuleIDs.removeAll()
     }

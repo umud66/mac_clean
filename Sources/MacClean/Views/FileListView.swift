@@ -30,6 +30,13 @@ struct FileListView: View {
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                 if let current = viewModel.currentNode {
+                    if !viewModel.selectableDisplayedPaths.isEmpty {
+                        Button(viewModel.isAllDisplayedSelected ? "取消全选" : "全选") {
+                            viewModel.toggleSelectAllInCurrentDirectory()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
                     Text("\(viewModel.displayedChildren.count) 项")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)

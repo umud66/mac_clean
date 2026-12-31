@@ -103,7 +103,13 @@ struct SmartCleanupView: View {
 
             if selectedTab == .rules {
                 if viewModel.hasScanned && !viewModel.matches.isEmpty {
-                    Button("勾选全部安全项") {
+                    Button(viewModel.isAllSelected ? "取消全选" : "全选") {
+                        viewModel.toggleSelectAll()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button("勾选安全项") {
                         viewModel.selectAllSafe()
                     }
                     .buttonStyle(.bordered)
@@ -381,10 +387,17 @@ struct SmartCleanupView: View {
 
             Spacer()
 
+            Button(viewModel.isAllSelected ? "取消全选" : "全选") {
+                viewModel.toggleSelectAll()
+            }
+            .buttonStyle(.bordered)
+            .disabled(viewModel.isElevating || viewModel.isDeleting)
+
             Button("清空选择") {
                 viewModel.clearSelection()
             }
             .buttonStyle(.bordered)
+            .disabled(viewModel.isElevating || viewModel.isDeleting)
 
             Button {
                 viewModel.requestCleanup(mode: .moveToTrash)
