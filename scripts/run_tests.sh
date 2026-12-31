@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+cd "${ROOT_DIR}"
+
+BUILD_TMP="${TMPDIR:-/tmp}/macclean-test-cache"
+mkdir -p "${BUILD_TMP}/clang"
+
+VFS_FLAGS=()
+if [[ -f "/Library/Developer/CommandLineTools/usr/include/swift/module.modulemap" && -f "/Library/Developer/CommandLineTools/usr/include/swift/bridging.modulemap" ]]; then
+    : > "${BUILD_TMP}/empty.modulemap"
+    cat > "${BUILD_TMP}/fix-clt-vfs.yaml" <<EOF
+version: 0
+roots:
+  - name: /Library/Developer/CommandLineTools/usr/include/swift
+    type: directory
+    contents:
+      - name: module.modulemap
+        type: file
+        external-contents: ${BUILD_TMP}/empty.modulemap
+EOF
+    VFS_FLAGS=(-vfsoverlay "${BUILD_TMP}/fix-clt-vfs.yaml" -Xcc -ivfsoverlay -Xcc "${BUILD_TMP}/fix-clt-vfs.yaml")
+fi
+
+echo "==> Building MacCleanCore for testing..."
+CLANG_MODULE_CACHE_PATH="${BUILD_TMP}/clang" \
+SWIFT_MODULE_CACHE_PATH="${BUILD_TMP}/clang" \
+swiftc "${VFS_FLAGS[@]}" \
+    -target arm64-apple-macosx14.0 \
+    -emit-module -emit-library \
+    -module-name MacCleanCore \
+    -o "${BUILD_TMP}/libMacCleanCore.dylib" \
+    -emit-module-path "${BUILD_TMP}/MacCleanCore.swiftmodule" \
+    Sources/MacCleanCore/Models/FileNode.swift \
+    Sources/MacCleanCore/Scanner/DiskScanner.swift \
+    Sources/MacCleanCore/Layout/BubbleLayout.swift \
+    Sources/MacCleanCore/Privilege/PrivilegeHelper.swift \
+    Sources/MacCleanCore/Deletion/FileDeleter.swift
+
+cat > "${BUILD_TMP}/test_main.swift" <<'SWIFT'
+import CoreGraphics
+import Foundation
+import MacCleanCore
+
+func assert(_ condition: Bool, _ message: String, file: StaticString = #file, line: UInt = #line) {
+    if !condition {
+        fputs("FAIL (\(file):\(line)): \(message)\n", stderr)
+        exit(1)
+    }
+}
+
+func runTest(_ name: String, _ block: () throws -> Void) {
+    do {
+        try block()
+        print("PASS: \(name)")
+    } catch {
+        fputs("FAIL: \(name) threw \(error)\n", stderr)
+        exit(1)
+    }
+}
+
+let tempBase = FileManager.default.temporaryDirectory
+    .appendingPathComponent("MacCleanVerify-\(UUID().uuidString)", isDirectory: true)
+try FileManager.default.createDirectory(at: tempBase, withIntermediateDirectories: true)
+defer { try? FileManager.default.removeItem(at: tempBase) }
+
+runTest("Symlink loop never followed & broken symlink detected") {
+    let dir = tempBase.appendingPathComponent("symtest", isDirectory: true)
+    let sub = dir.appendingPathComponent("sub", isDirectory: true)
+    try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+    try Data(repeating: 0x41, count: 65_536).write(to: sub.appendingPathComponent("payload.bin"))
+    try FileManager.default.createSymbolicLink(at: sub.appendingPathComponent("loop"), withDestinationURL: dir)
+    try FileManager.default.createSymbolicLink(atPath: sub.appendingPathComponent("broken").path, withDestinationPath: "/nonexistent/macclean/target")
+
+    let result = try DiskScanner().scan(path: dir.path)
+    assert(result.stats.symlinkCount == 2, "Expected 2 symlinks, got \(result.stats.symlinkCount)")
+    assert(result.stats.brokenSymlinkCount == 1, "Expected 1 broken symlink, got \(result.stats.brokenSymlinkCount)")
+    let scannedSub = result.root.findNode(at: sub.path)!
+    let loopNode = scannedSub.children.first { $0.name == "loop" }!
+    let brokenNode = scannedSub.children.first { $0.name == "broken" }!
+    assert(loopNode.isSymlink && !loopNode.isBrokenSymlink && loopNode.children.isEmpty, "Loop symlink invalid")
+    assert(brokenNode.isSymlink && brokenNode.isBrokenSymlink, "Broken symlink not detected")
+}
+
+runTest("Hardlink deduplication by (st_dev, st_ino)") {
+    let dir = tempBase.appendingPathComponent("hardlinktest", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let orig = dir.appendingPathComponent("orig.dat")
+    let link = dir.appendingPathComponent("link.dat")
+    try Data(repeating: 0x5A, count: 131_072).write(to: orig)
+    try FileManager.default.linkItem(at: orig, to: link)
+
+    let dedup = try DiskScanner().scan(path: dir.path, options: ScanOptions(stayOnSameVolume: true, deduplicateHardlinks: true, useAllocatedSize: false))
+    assert(dedup.stats.hardlinkDuplicateCount == 1, "Expected 1 hardlink duplicate")
+    assert(dedup.root.logicalSize == 131_072, "Expected deduplicated logical size 131072, got \(dedup.root.logicalSize)")
+
+    let noDedup = try DiskScanner().scan(path: dir.path, options: ScanOptions(stayOnSameVolume: true, deduplicateHardlinks: false, useAllocatedSize: false))
+    assert(noDedup.stats.hardlinkDuplicateCount == 0, "Expected 0 hardlink duplicates when disabled")
+    assert(noDedup.root.logicalSize == 262_144, "Expected non-deduplicated logical size 262144")
+}
+
+runTest("Deleting symlink leaves target untouched") {
+    let dir = tempBase.appendingPathComponent("deltest", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let target = dir.appendingPathComponent("precious.txt")
+    let link = dir.appendingPathComponent("shortcut.txt")
+    try Data("keep".utf8).write(to: target)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+    let outcome = try FileDeleter.delete(paths: [link.path], mode: .permanentDelete)
+    guard case .succeeded(let deleted) = outcome else {
+        assert(false, "Expected symlink delete to succeed")
+        return
+    }
+    assert(deleted == [link.path], "Deleted path mismatch")
+    assert(!FileManager.default.fileExists(atPath: link.path), "Symlink should be gone")
+    assert(FileManager.default.fileExists(atPath: target.path), "Target file must still exist")
+}
+
+runTest("Protected system paths are blocked") {
+    assert(FileDeleter.isProtectedPath("/"), "/ must be protected")
+    assert(FileDeleter.isProtectedPath("/System"), "/System must be protected")
+    assert(FileDeleter.isProtectedPath(FileManager.default.homeDirectoryForCurrentUser.path), "~ must be protected")
+    var blocked = false
+    do {
+        _ = try FileDeleter.delete(paths: ["/System"], mode: .moveToTrash)
+    } catch {
+        blocked = true
+    }
+    assert(blocked, "Deleting /System should throw")
+}
+
+runTest("Bubble layout produces non-overlapping circles") {
+    let nodes = (0..<18).map { i in
+        FileNode(name: "Item \(i)", path: "/tmp/i-\(i)", kind: .directory, allocatedSize: UInt64((18 - i) * 5_000_000))
+    }
+    let bubbles = BubbleLayout.layout(nodes: nodes, in: CGSize(width: 800, height: 600), maxBubbles: 20)
+    assert(bubbles.count == 18, "Expected 18 bubbles")
+    for i in 0..<bubbles.count {
+        for j in (i + 1)..<bubbles.count {
+            let d = hypot(bubbles[i].center.x - bubbles[j].center.x, bubbles[i].center.y - bubbles[j].center.y)
+            assert(d + 0.5 >= bubbles[i].radius + bubbles[j].radius, "Overlap detected between \(i) and \(j)")
+        }
+    }
+}
+
+print("All 5 test suites passed!")
+SWIFT
+
+echo "==> Compiling and running test runner..."
+CLANG_MODULE_CACHE_PATH="${BUILD_TMP}/clang" \
+SWIFT_MODULE_CACHE_PATH="${BUILD_TMP}/clang" \
+swiftc "${VFS_FLAGS[@]}" \
+    -target arm64-apple-macosx14.0 \
+    -I "${BUILD_TMP}" \
+    -L "${BUILD_TMP}" \
+    -lMacCleanCore \
+    -Xlinker -rpath -Xlinker "${BUILD_TMP}" \
+    -o "${BUILD_TMP}/MacCleanTestsRunner" \
+    "${BUILD_TMP}/test_main.swift"
+
+"${BUILD_TMP}/MacCleanTestsRunner"
